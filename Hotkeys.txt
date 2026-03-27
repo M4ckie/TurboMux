@@ -1,0 +1,102 @@
+Turbomux Hotkeys & Commands
+============================
+
+GLOBAL SHORTCUTS
+----------------
+These work from any mode or context.
+
+  Ctrl+Shift+E        Focus the file explorer sidebar
+  Ctrl+Shift+P        Open the command palette
+  Ctrl+Shift+N        Open a new terminal
+  Ctrl+Shift+W        Close the current tab
+  Ctrl+Shift+`        Toggle the terminal panel
+
+PREFIX KEY (Ctrl+Space)
+-----------------------
+Press Ctrl+Space to enter prefix mode, then press the second key.
+Prefix mode times out after 2 seconds. Press Esc to cancel.
+
+  Navigation:
+    h                  Move focus left
+    j                  Move focus down
+    k                  Move focus up
+    l                  Move focus right
+
+  Resize:
+    H                  Resize pane left
+    J                  Resize pane down
+    K                  Resize pane up
+    L                  Resize pane right
+
+  Actions:
+    z                  Zoom (fullscreen) current pane
+    x                  Close focused pane
+    n                  New terminal
+    b                  Toggle sidebar
+    t                  Toggle terminal panel
+    p                  Open command palette
+    q                  Quit turbomux
+    Esc                Cancel prefix mode
+
+NORMAL MODE
+-----------
+Active when no PTY pane has focus.
+
+  q                    Quit turbomux
+  Tab                  Cycle focus between sidebar, editor, and terminal
+
+FILE EXPLORER (Sidebar Focused)
+-------------------------------
+
+  Up / k               Move selection up
+  Down / j             Move selection down
+  Enter / Right / l    Open file or expand directory
+  Left / h             Collapse directory or go to parent
+
+COMMAND PALETTE
+---------------
+Opens via Ctrl+Shift+P or Ctrl+Space then p.
+
+  Type to filter       Search commands by name
+  Up / Down            Navigate the command list
+  Enter                Execute selected command
+  Backspace            Delete last character
+  Esc                  Close the palette
+
+Available commands:
+  Focus Sidebar        Move focus to the file explorer
+  Focus Editor         Move focus to the editor area
+  Focus Terminal       Move focus to the terminal panel
+  Next Tab             Switch to the next tab
+  Previous Tab         Switch to the previous tab
+  Close Tab            Close the active tab
+  Split Horizontal     Split the editor horizontally
+  Split Vertical       Split the editor vertically
+  Toggle Sidebar       Show/hide the sidebar
+  Toggle Terminal      Show/hide the terminal panel
+  New Terminal         Open a new terminal
+  Command Palette      Open the command palette
+  Zoom Pane            Toggle zoom on the current pane
+  Move Focus Left      Move focus left
+  Move Focus Right     Move focus right
+  Move Focus Up        Move focus up
+  Move Focus Down      Move focus down
+  Resize Left          Resize pane left
+  Resize Right         Resize pane right
+  Resize Up            Resize pane up
+  Resize Down          Resize pane down
+  Close Pane           Close the focused pane
+  Quit                 Exit turbomux
+
+PTY PASSTHROUGH MODE
+--------------------
+When an editor or terminal pane is focused, all keys are forwarded
+directly to the running process (neovim, shell, etc.) except for
+global shortcuts (Ctrl+Shift combos) and the prefix key (Ctrl+Space).
+
+INPUT MODES
+-----------
+  Normal               Navigation mode, limited keys active
+  PtyPassthrough       All input forwarded to the active PTY
+  PrefixKey            Waiting for second key after Ctrl+Space
+  CommandPalette       Command search and selection

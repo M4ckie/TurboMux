@@ -1,0 +1,15 @@
+[package]
+name = "turbomux"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+ratatui = "0.30"
+crossterm = "0.28"
+tokio = { version = "1", features = ["full"] }
+crossbeam-channel = "0.5"
+portable-pty = "0.9"
+vte = "0.13"
+anyhow = "1"
+log = "0.4"
+env_logger = "0.11"
