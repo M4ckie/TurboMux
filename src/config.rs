@@ -2,15 +2,27 @@ use std::path::Path;
 
 pub struct EditorConfig {
     pub command: String,
+    #[allow(dead_code)]
     pub editor_name: String,
     pub base_args: Vec<String>,
 }
 
 impl EditorConfig {
     pub fn detect() -> Self {
-        let raw = std::env::var("VISUAL")
-            .or_else(|_| std::env::var("EDITOR"))
-            .unwrap_or_else(|_| "vim".to_string());
+        Self::detect_with_override(None)
+    }
+
+    /// Like `detect()` but allows a config-file value to override the editor
+    /// instead of reading from environment variables.  When `override_cmd` is
+    /// `Some`, environment variables are ignored entirely.
+    pub fn detect_with_override(override_cmd: Option<&str>) -> Self {
+        let raw = if let Some(cmd) = override_cmd {
+            cmd.to_string()
+        } else {
+            std::env::var("VISUAL")
+                .or_else(|_| std::env::var("EDITOR"))
+                .unwrap_or_else(|_| "vim".to_string())
+        };
 
         let parts: Vec<String> = raw.split_whitespace().map(|s| s.to_string()).collect();
         let command = parts.first().cloned().unwrap_or_else(|| "vim".to_string());

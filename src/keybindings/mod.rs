@@ -6,12 +6,16 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use command::Command;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(dead_code)]
 pub enum InputMode {
     Normal,
     PtyPassthrough,
     CommandPalette,
     Resize,
     PrefixKey,
+    ScrollMode,
+    FileFinder,
+    SelectMode,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,13 +67,12 @@ impl KeybindingManager {
     }
 
     pub fn process_key(&mut self, key: KeyEvent) -> KeyAction {
-        // 1. Always check global shortcuts (Ctrl+Shift combos)
-        if let Some(cmd) = self.check_global_shortcut(&key) {
-            // If in prefix mode, cancel it first
-            if self.mode == InputMode::PrefixKey {
-                self.exit_to_previous();
-            }
-            return KeyAction::Execute(cmd);
+        // 1. Tab / Shift+Tab (BackTab) always cycles focus, even in PtyPassthrough
+        if key.code == KeyCode::Tab && key.modifiers == KeyModifiers::NONE {
+            return KeyAction::Execute(Command::CycleFocusForward);
+        }
+        if key.code == KeyCode::BackTab {
+            return KeyAction::Execute(Command::CycleFocusReverse);
         }
 
         // 2. Check F-key stub bindings
@@ -80,8 +83,10 @@ impl KeybindingManager {
             return action;
         }
 
-        // 3. Check for Ctrl+Space prefix key entry
-        if (self.mode == InputMode::Normal || self.mode == InputMode::PtyPassthrough)
+        // 2. Check for Ctrl+Space prefix key entry
+        if (self.mode == InputMode::Normal || self.mode == InputMode::PtyPassthrough
+                || self.mode == InputMode::ScrollMode
+                || self.mode == InputMode::SelectMode)
             && key.code == KeyCode::Char(' ')
             && key.modifiers == KeyModifiers::CONTROL
         {
@@ -89,7 +94,7 @@ impl KeybindingManager {
             return KeyAction::Consumed;
         }
 
-        // 4. Mode-specific handling
+        // 3. Mode-specific handling
         match self.mode {
             InputMode::PrefixKey => {
                 let result = self.handle_prefix_key(&key);
@@ -98,30 +103,18 @@ impl KeybindingManager {
             }
             InputMode::PtyPassthrough => KeyAction::PassToFocused,
             InputMode::CommandPalette => KeyAction::Consumed, // Handled separately by App
+            InputMode::FileFinder => KeyAction::Consumed, // Handled separately by App
             InputMode::Normal => {
                 // In normal mode, some basic keys work
                 match (key.code, key.modifiers) {
                     (KeyCode::Char('q'), KeyModifiers::NONE) => KeyAction::Execute(Command::Quit),
-                    (KeyCode::Tab, KeyModifiers::NONE) => KeyAction::Consumed, // cycle focus handled by app
                     _ => KeyAction::Consumed,
                 }
             }
             InputMode::Resize => KeyAction::Consumed,
-        }
-    }
-
-    fn check_global_shortcut(&self, key: &KeyEvent) -> Option<Command> {
-        let ctrl_shift = KeyModifiers::CONTROL | KeyModifiers::SHIFT;
-        if key.modifiers != ctrl_shift {
-            return None;
-        }
-        match key.code {
-            KeyCode::Char('E') | KeyCode::Char('e') => Some(Command::FocusSidebar),
-            KeyCode::Char('P') | KeyCode::Char('p') => Some(Command::OpenCommandPalette),
-            KeyCode::Char('N') | KeyCode::Char('n') => Some(Command::NewTerminal),
-            KeyCode::Char('W') | KeyCode::Char('w') => Some(Command::CloseTab),
-            KeyCode::Char('`') => Some(Command::ToggleTerminalPanel),
-            _ => None,
+            // ScrollMode: App handles all keys directly; return Consumed here as a fallback.
+            InputMode::ScrollMode => KeyAction::Consumed,
+            InputMode::SelectMode => KeyAction::Consumed, // Handled by App::handle_select_mode_key
         }
     }
 
@@ -134,12 +127,12 @@ impl KeybindingManager {
             KeyCode::F(2)  => "Rename file -- not yet implemented",
             KeyCode::F(3)  => "Find in file -- not yet implemented",
             KeyCode::F(4)  => "Toggle sidebar -- not yet implemented (use Ctrl+Space b)",
-            KeyCode::F(5)  => "Refresh file explorer -- not yet implemented",
+            KeyCode::F(5)  => return Some(KeyAction::Execute(Command::CycleStatusBarTheme)),
             KeyCode::F(6)  => "Cycle focus -- not yet implemented (use Tab)",
-            KeyCode::F(7)  => "New terminal -- not yet implemented (use Ctrl+Shift+N)",
-            KeyCode::F(8)  => "Close tab -- not yet implemented (use Ctrl+Shift+W)",
+            KeyCode::F(7)  => "New terminal -- not yet implemented (use Ctrl+Space n)",
+            KeyCode::F(8)  => "Close tab -- not yet implemented (use Ctrl+Space w)",
             KeyCode::F(9)  => "Toggle terminal panel -- not yet implemented",
-            KeyCode::F(10) => "Command palette -- not yet implemented (use Ctrl+Shift+P)",
+            KeyCode::F(10) => "Command palette -- not yet implemented (use Ctrl+Space p)",
             KeyCode::F(12) => "Zoom pane -- not yet implemented (use Ctrl+Space z)",
             _ => return None,
         };
@@ -159,10 +152,16 @@ impl KeybindingManager {
             KeyCode::Char('z') => KeyAction::Execute(Command::ZoomPane),
             KeyCode::Char('x') => KeyAction::Execute(Command::ClosePaneFocused),
             KeyCode::Char('n') => KeyAction::Execute(Command::NewTerminal),
+            KeyCode::Char('a') => KeyAction::Execute(Command::SpawnClaude),
             KeyCode::Char('b') => KeyAction::Execute(Command::ToggleSidebar),
             KeyCode::Char('t') => KeyAction::Execute(Command::ToggleTerminalPanel),
             KeyCode::Char('p') => KeyAction::Execute(Command::OpenCommandPalette),
+            KeyCode::Char('f') => KeyAction::Execute(Command::OpenFileFinder),
+            KeyCode::Char('e') => KeyAction::Execute(Command::FocusSidebar),
+            KeyCode::Char('w') => KeyAction::Execute(Command::CloseTab),
             KeyCode::Char('q') => KeyAction::Execute(Command::Quit),
+            KeyCode::Char('[') => KeyAction::Execute(Command::EnterScrollMode),
+            KeyCode::Char('v') => KeyAction::Execute(Command::EnterSelectMode),
             KeyCode::Esc => KeyAction::Consumed, // Just cancel prefix mode
             _ => KeyAction::Consumed, // Unknown, cancel
         }
@@ -237,32 +236,46 @@ mod tests {
         assert!(!km.check_timeout(10_000));
     }
 
-    // ── global shortcuts ──────────────────────────────────────────────────────
+    // ── prefix key commands ─────────────────────────────────────────────────
 
     #[test]
-    fn ctrl_shift_e_executes_focus_sidebar_in_normal_mode() {
-        //  Ctrl+Shift+E must always produce Execute(FocusSidebar) regardless of mode.
+    fn prefix_e_executes_focus_sidebar() {
         let mut km = manager();
-        let key = KeyEvent::new(KeyCode::Char('e'), KeyModifiers::CONTROL | KeyModifiers::SHIFT);
+        km.enter_mode(InputMode::PtyPassthrough);
+        km.enter_mode(InputMode::PrefixKey);
+        let key = KeyEvent::new(KeyCode::Char('e'), KeyModifiers::NONE);
         assert_eq!(km.process_key(key), KeyAction::Execute(Command::FocusSidebar));
+        assert_eq!(km.mode, InputMode::PtyPassthrough);
     }
 
     #[test]
-    fn ctrl_shift_e_executes_focus_sidebar_in_passthrough_mode() {
-        //  Global Ctrl+Shift+E shortcut fires even when mode is PtyPassthrough.
+    fn prefix_w_executes_close_tab() {
         let mut km = manager();
         km.enter_mode(InputMode::PtyPassthrough);
-        let key = KeyEvent::new(KeyCode::Char('e'), KeyModifiers::CONTROL | KeyModifiers::SHIFT);
-        assert_eq!(km.process_key(key), KeyAction::Execute(Command::FocusSidebar));
+        km.enter_mode(InputMode::PrefixKey);
+        let key = KeyEvent::new(KeyCode::Char('w'), KeyModifiers::NONE);
+        assert_eq!(km.process_key(key), KeyAction::Execute(Command::CloseTab));
+        assert_eq!(km.mode, InputMode::PtyPassthrough);
     }
 
     #[test]
-    fn ctrl_shift_p_executes_open_command_palette_in_passthrough_mode() {
-        //  Ctrl+Shift+P must produce Execute(OpenCommandPalette) from PtyPassthrough mode.
+    fn prefix_p_executes_open_command_palette() {
         let mut km = manager();
         km.enter_mode(InputMode::PtyPassthrough);
-        let key = KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL | KeyModifiers::SHIFT);
+        km.enter_mode(InputMode::PrefixKey);
+        let key = KeyEvent::new(KeyCode::Char('p'), KeyModifiers::NONE);
         assert_eq!(km.process_key(key), KeyAction::Execute(Command::OpenCommandPalette));
+        assert_eq!(km.mode, InputMode::PtyPassthrough);
+    }
+
+    #[test]
+    fn prefix_n_executes_new_terminal() {
+        let mut km = manager();
+        km.enter_mode(InputMode::PtyPassthrough);
+        km.enter_mode(InputMode::PrefixKey);
+        let key = KeyEvent::new(KeyCode::Char('n'), KeyModifiers::NONE);
+        assert_eq!(km.process_key(key), KeyAction::Execute(Command::NewTerminal));
+        assert_eq!(km.mode, InputMode::PtyPassthrough);
     }
 
     // ── PtyPassthrough mode ───────────────────────────────────────────────────
@@ -374,10 +387,10 @@ mod tests {
     }
 
     #[test]
-    fn f5_returns_flash_refresh_explorer() {
+    fn f5_executes_cycle_status_bar_theme() {
         let mut km = manager();
         let key = KeyEvent::new(KeyCode::F(5), KeyModifiers::NONE);
-        assert_eq!(km.process_key(key), KeyAction::FlashMessage("Refresh file explorer -- not yet implemented"));
+        assert_eq!(km.process_key(key), KeyAction::Execute(Command::CycleStatusBarTheme));
     }
 
     #[test]
@@ -391,14 +404,14 @@ mod tests {
     fn f7_returns_flash_new_terminal() {
         let mut km = manager();
         let key = KeyEvent::new(KeyCode::F(7), KeyModifiers::NONE);
-        assert_eq!(km.process_key(key), KeyAction::FlashMessage("New terminal -- not yet implemented (use Ctrl+Shift+N)"));
+        assert_eq!(km.process_key(key), KeyAction::FlashMessage("New terminal -- not yet implemented (use Ctrl+Space n)"));
     }
 
     #[test]
     fn f8_returns_flash_close_tab() {
         let mut km = manager();
         let key = KeyEvent::new(KeyCode::F(8), KeyModifiers::NONE);
-        assert_eq!(km.process_key(key), KeyAction::FlashMessage("Close tab -- not yet implemented (use Ctrl+Shift+W)"));
+        assert_eq!(km.process_key(key), KeyAction::FlashMessage("Close tab -- not yet implemented (use Ctrl+Space w)"));
     }
 
     #[test]
@@ -412,7 +425,7 @@ mod tests {
     fn f10_returns_flash_command_palette() {
         let mut km = manager();
         let key = KeyEvent::new(KeyCode::F(10), KeyModifiers::NONE);
-        assert_eq!(km.process_key(key), KeyAction::FlashMessage("Command palette -- not yet implemented (use Ctrl+Shift+P)"));
+        assert_eq!(km.process_key(key), KeyAction::FlashMessage("Command palette -- not yet implemented (use Ctrl+Space p)"));
     }
 
     #[test]

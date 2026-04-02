@@ -41,6 +41,7 @@ impl PtyManager {
         cols: u16,
         rows: u16,
         cwd: Option<&Path>,
+        env: Option<&[(&str, &str)]>,
     ) -> Result<PaneId> {
         let pty_system = native_pty_system();
         let size = PtySize {
@@ -57,6 +58,11 @@ impl PtyManager {
         }
         if let Some(dir) = cwd {
             cmd_builder.cwd(dir);
+        }
+        if let Some(pairs) = env {
+            for (key, value) in pairs {
+                cmd_builder.env(key, value);
+            }
         }
 
         let child = pair.slave.spawn_command(cmd_builder)?;
@@ -101,10 +107,15 @@ impl PtyManager {
         Ok(id)
     }
 
+    pub fn peek_next_id(&self) -> PaneId {
+        self.next_id
+    }
+
     pub fn get_pane(&self, id: PaneId) -> Option<&PtyPane> {
         self.panes.get(&id)
     }
 
+    #[allow(dead_code)]
     pub fn get_pane_mut(&mut self, id: PaneId) -> Option<&mut PtyPane> {
         self.panes.get_mut(&id)
     }
@@ -144,5 +155,9 @@ impl PtyManager {
         if let Some(pane) = self.panes.get_mut(&id) {
             pane.process_output(data);
         }
+    }
+
+    pub fn event_tx(&self) -> &Sender<AppEvent> {
+        &self.event_tx
     }
 }

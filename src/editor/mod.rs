@@ -9,6 +9,7 @@ pub struct EditorTab {
     pub title: String,
 }
 
+#[allow(dead_code)]
 pub enum SplitTree {
     Leaf(PaneId),
     HSplit { left: Box<SplitTree>, right: Box<SplitTree>, ratio: f32 },

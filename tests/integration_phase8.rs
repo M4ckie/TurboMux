@@ -538,12 +538,17 @@ fn flash_message_suppressed_when_command_palette_open() {
     // Set a flash message directly.
     app.flash_message = Some(("Help -- not yet implemented", std::time::Instant::now()));
 
-    // Open the command palette.
-    let open_event = AppEvent::Key(KeyEvent::new(
-        KeyCode::Char('p'),
-        KeyModifiers::CONTROL | KeyModifiers::SHIFT,
+    // Open the command palette via prefix key (Ctrl+Space p).
+    let prefix_event = AppEvent::Key(KeyEvent::new(
+        KeyCode::Char(' '),
+        KeyModifiers::CONTROL,
     ));
-    app.handle_event(open_event);
+    app.handle_event(prefix_event);
+    let p_event = AppEvent::Key(KeyEvent::new(
+        KeyCode::Char('p'),
+        KeyModifiers::NONE,
+    ));
+    app.handle_event(p_event);
     assert!(app.command_palette.visible, "command palette must be open");
 
     render(&mut app, &mut terminal);

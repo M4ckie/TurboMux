@@ -7,9 +7,17 @@ use ratatui::widgets::Widget;
 
 use crate::pty::{PaneId, PtyManager};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TerminalTabKind {
+    Shell,
+    ClaudeCode,
+}
+
 pub struct TerminalTab {
     pub title: String,
     pub pane_id: PaneId,
+    pub kind: TerminalTabKind,
+    pub cwd: PathBuf,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -43,10 +51,46 @@ impl TerminalPanel {
         cwd: PathBuf,
     ) -> Result<PaneId> {
         let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/bash".to_string());
-        let pane_id = pty_manager.spawn(&shell, &[], cols, rows, Some(&cwd))?;
+        let pane_id = pty_manager.spawn(&shell, &[], cols, rows, Some(&cwd), None)?;
         let title = format!("Terminal {}", self.next_id);
         self.next_id += 1;
-        self.terminals.push(TerminalTab { title, pane_id });
+        self.terminals.push(TerminalTab { title, pane_id, kind: TerminalTabKind::Shell, cwd });
+        self.active_terminal = self.terminals.len() - 1;
+        Ok(pane_id)
+    }
+
+    pub fn new_claude_terminal(
+        &mut self,
+        pty_manager: &mut PtyManager,
+        cols: u16,
+        rows: u16,
+        cwd: PathBuf,
+        hook_socket_path: Option<&str>,
+    ) -> Result<PaneId> {
+        // Build env vars for Claude Code hook integration
+        let exe_path = std::env::current_exe()
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_else(|_| "turbomux".to_string());
+        let env_vars: Vec<(String, String)> = if let Some(socket) = hook_socket_path {
+            // PtyManager assigns IDs sequentially; peek the next ID
+            let next_id = pty_manager.peek_next_id();
+            vec![
+                ("TURBOMUX_SOCKET".to_string(), socket.to_string()),
+                ("TURBOMUX_PANE_ID".to_string(), next_id.to_string()),
+                ("TURBOMUX_HOOK_CMD".to_string(), format!("{} --hook-send", exe_path)),
+            ]
+        } else {
+            vec![]
+        };
+        let env_refs: Vec<(&str, &str)> = env_vars.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        let env_opt = if env_refs.is_empty() { None } else { Some(env_refs.as_slice()) };
+        let pane_id = pty_manager.spawn("claude", &[], cols, rows, Some(&cwd), env_opt)?;
+        self.terminals.push(TerminalTab {
+            title: "Claude Code".to_string(),
+            pane_id,
+            kind: TerminalTabKind::ClaudeCode,
+            cwd,
+        });
         self.active_terminal = self.terminals.len() - 1;
         Ok(pane_id)
     }
@@ -96,9 +140,16 @@ impl TerminalPanel {
         self.terminals.iter().any(|t| t.pane_id == pane_id)
     }
 
-    pub fn render(&self, area: Rect, buf: &mut Buffer, pty_manager: &PtyManager) {
+    pub fn render(
+        &self,
+        area: Rect,
+        buf: &mut Buffer,
+        pty_manager: &PtyManager,
+        waiting_panes: &std::collections::HashSet<crate::pty::PaneId>,
+        flash_on: bool,
+    ) {
         if self.terminals.is_empty() {
-            let text = ratatui::widgets::Paragraph::new("No terminals. Press Ctrl+Shift+N to create one.")
+            let text = ratatui::widgets::Paragraph::new("No terminals. Press Ctrl+Space n to create one.")
                 .alignment(ratatui::layout::Alignment::Center);
             text.render(area, buf);
             return;
@@ -112,11 +163,28 @@ impl TerminalPanel {
         // Render tab bar
         let mut x = tab_area.x;
         for (i, tab) in self.terminals.iter().enumerate() {
-            let label = format!(" [{}] ", tab.title);
-            let style = if i == self.active_terminal {
-                Style::default().fg(Color::Black).bg(Color::White)
+            let label = match tab.kind {
+                TerminalTabKind::ClaudeCode => format!(" [* {}] ", tab.title),
+                TerminalTabKind::Shell => format!(" [{}] ", tab.title),
+            };
+            let is_waiting_flash = waiting_panes.contains(&tab.pane_id) && flash_on;
+            let style = if is_waiting_flash {
+                Style::default().fg(Color::Yellow).add_modifier(ratatui::style::Modifier::BOLD)
             } else {
-                Style::default().fg(Color::DarkGray)
+                match (i == self.active_terminal, tab.kind) {
+                (true, TerminalTabKind::ClaudeCode) => {
+                    Style::default().fg(Color::LightCyan).bg(Color::White)
+                }
+                (true, TerminalTabKind::Shell) => {
+                    Style::default().fg(Color::Black).bg(Color::White)
+                }
+                (false, TerminalTabKind::ClaudeCode) => {
+                    Style::default().fg(Color::LightCyan)
+                }
+                (false, TerminalTabKind::Shell) => {
+                    Style::default().fg(Color::DarkGray)
+                }
+            }
             };
             let width = label.len() as u16;
             if x + width > tab_area.x + tab_area.width {
@@ -183,6 +251,8 @@ mod tests {
         panel.terminals.push(TerminalTab {
             title: title.to_string(),
             pane_id,
+            kind: TerminalTabKind::Shell,
+            cwd: PathBuf::from("/tmp"),
         });
     }
 

@@ -1,20 +1,11 @@
 Turbomux Hotkeys & Commands
 ============================
 
-GLOBAL SHORTCUTS
-----------------
-These work from any mode or context.
-
-  Ctrl+Shift+E        Focus the file explorer sidebar
-  Ctrl+Shift+P        Open the command palette
-  Ctrl+Shift+N        Open a new terminal
-  Ctrl+Shift+W        Close the current tab
-  Ctrl+Shift+`        Toggle the terminal panel
-
 PREFIX KEY (Ctrl+Space)
 -----------------------
-Press Ctrl+Space to enter prefix mode, then press the second key.
-Prefix mode times out after 2 seconds. Press Esc to cancel.
+All commands go through the prefix key. Press Ctrl+Space to enter
+prefix mode, then press the second key. Prefix mode times out after
+2 seconds. Press Esc to cancel.
 
   Navigation:
     h                  Move focus left
@@ -35,8 +26,14 @@ Prefix mode times out after 2 seconds. Press Esc to cancel.
     b                  Toggle sidebar
     t                  Toggle terminal panel
     p                  Open command palette
+    e                  Focus file explorer sidebar
+    w                  Close current tab
     q                  Quit turbomux
     Esc                Cancel prefix mode
+
+F-KEYS
+------
+  F5                   Cycle status bar color scheme
 
 NORMAL MODE
 -----------
@@ -55,7 +52,7 @@ FILE EXPLORER (Sidebar Focused)
 
 COMMAND PALETTE
 ---------------
-Opens via Ctrl+Shift+P or Ctrl+Space then p.
+Opens via Ctrl+Space then p.
 
   Type to filter       Search commands by name
   Up / Down            Navigate the command list
@@ -92,7 +89,7 @@ PTY PASSTHROUGH MODE
 --------------------
 When an editor or terminal pane is focused, all keys are forwarded
 directly to the running process (neovim, shell, etc.) except for
-global shortcuts (Ctrl+Shift combos) and the prefix key (Ctrl+Space).
+the prefix key (Ctrl+Space).
 
 INPUT MODES
 -----------

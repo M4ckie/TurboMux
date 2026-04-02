@@ -44,7 +44,7 @@ Main Thread (ratatui render loop)
 - **Tabbed editor panes** wrapping `$EDITOR` (neovim, helix, vim) via PTY
 - **Integrated terminal panel** with multiple tabs and horizontal splits
 - **Split editor views** (horizontal and vertical)
-- **Command palette** with fuzzy-ish substring filtering (26 commands)
+- **Command palette** with fuzzy-ish substring filtering (27 commands)
 - **Prefix key system** (`Ctrl+Space` then a letter) for fast pane management
 - **Zoom pane** to temporarily fullscreen any pane
 - **Resize panes** with keyboard shortcuts
@@ -79,10 +79,10 @@ cd ~/my-project && turbomux
 TurboMux opens with the file explorer showing the current directory. From there:
 
 1. **Navigate files** with `W`/`S` (or `j`/`k`), press `D` or `Enter` to open a file in your `$EDITOR`
-2. **Open a terminal** with `Ctrl+Shift+N` or `Ctrl+Space n`
+2. **Open a terminal** with `Ctrl+Space n`
 3. **Switch between panels** with `Tab` or `Ctrl+Space h/j/k/l`
 4. **Toggle sidebar** with `Ctrl+Space b`
-5. **Open command palette** with `Ctrl+Shift+P` to see all available commands
+5. **Open command palette** with `Ctrl+Space p`
 6. **Quit** with `q` (when not inside an editor/terminal) or `Ctrl+Space q`
 
 Set your preferred editor:
@@ -93,17 +93,9 @@ turbomux
 
 ## Keybindings
 
-### Global Shortcuts (work in any mode)
-
-| Key | Action |
-|-----|--------|
-| `Ctrl+Shift+E` | Focus file explorer |
-| `Ctrl+Shift+P` | Open command palette |
-| `Ctrl+Shift+N` | New terminal |
-| `Ctrl+Shift+W` | Close current tab |
-| `` Ctrl+Shift+` `` | Toggle terminal panel |
-
 ### Prefix Key (`Ctrl+Space`, then...)
+
+All commands go through the prefix key. Press `Ctrl+Space`, then the second key.
 
 | Key | Action |
 |-----|--------|
@@ -115,6 +107,8 @@ turbomux
 | `b` | Toggle sidebar |
 | `t` | Toggle terminal panel |
 | `p` | Command palette |
+| `e` | Focus file explorer |
+| `w` | Close current tab |
 | `q` | Quit |
 
 ### File Explorer (sidebar focused)

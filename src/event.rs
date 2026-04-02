@@ -3,6 +3,7 @@ use crossterm::event::{KeyEvent, MouseEvent};
 pub type PaneId = u32;
 
 #[derive(Debug)]
+#[allow(dead_code)]
 pub enum AppEvent {
     Key(KeyEvent),
     Mouse(MouseEvent),
@@ -10,6 +11,8 @@ pub enum AppEvent {
     Tick,
     PtyOutput { pane_id: PaneId, data: Vec<u8> },
     PtyExit { pane_id: PaneId },
+    ClaudeStatus { pane_id: crate::pty::PaneId, metrics: crate::claude::ClaudeMetrics },
+    ClaudeHook { pane_id: PaneId, event_type: String, payload: serde_json::Value },
 }
 
 #[cfg(test)]

@@ -45,8 +45,22 @@ pub struct TerminalBuffer {
     pub scroll_bottom: u16,
     pub current_attr: Cell,
     pub parser: vte::Parser,
+    /// How many lines above the live edge we are currently viewing.
+    /// 0 = live output. Positive N = scrolled N lines up from the live edge.
+    pub view_offset: usize,
+    /// Current search query string, if any.
+    pub search_query: Option<String>,
+    /// All match positions as (absolute_row_in_virtual_lines, col).
+    pub search_matches: Vec<(usize, usize)>,
+    /// Index into search_matches of the highlighted "current" match.
+    pub current_match: usize,
+    /// Virtual-row anchor for the current text selection (scrollback + grid rows).
+    pub select_anchor: Option<(usize, usize)>, // (virtual_row, col)
+    /// Virtual-row cursor for the current text selection.
+    pub select_cursor: Option<(usize, usize)>, // (virtual_row, col)
 }
 
+#[allow(dead_code)]
 impl TerminalBuffer {
     pub fn new(cols: u16, rows: u16) -> Self {
         let grid = (0..rows).map(|_| vec![Cell::default(); cols as usize]).collect();
@@ -63,6 +77,12 @@ impl TerminalBuffer {
             scroll_bottom: rows.saturating_sub(1),
             current_attr: Cell::default(),
             parser: vte::Parser::new(),
+            view_offset: 0,
+            search_query: None,
+            search_matches: Vec::new(),
+            current_match: 0,
+            select_anchor: None,
+            select_cursor: None,
         }
     }
 
@@ -180,7 +200,208 @@ impl TerminalBuffer {
     }
 }
 
+// View-offset (scrollback navigation) and search
+#[allow(dead_code)]
+impl TerminalBuffer {
+    /// Scroll the view up by `n` lines, clamped to scrollback length.
+    pub fn scroll_view_up(&mut self, n: usize) {
+        let max_offset = self.scrollback.len();
+        self.view_offset = (self.view_offset + n).min(max_offset);
+    }
+
+    /// Scroll the view down by `n` lines toward the live edge (floor 0).
+    pub fn scroll_view_down(&mut self, n: usize) {
+        self.view_offset = self.view_offset.saturating_sub(n);
+    }
+
+    /// Exit scroll mode — reset view to live output.
+    pub fn exit_scroll_mode(&mut self) {
+        self.view_offset = 0;
+    }
+
+    /// Called when new output pushes lines into scrollback while `view_offset > 0`.
+    /// Increments view_offset by `n` so the viewport stays pinned to the same content.
+    pub fn on_new_scrollback_lines(&mut self, n: usize) {
+        if self.view_offset > 0 {
+            // Clamp to new scrollback length after the push would have happened.
+            // The caller adjusts view_offset *after* calling scroll_up, so scrollback
+            // already includes the new lines at this point.
+            self.view_offset = (self.view_offset + n).min(self.scrollback.len());
+        }
+    }
+
+    /// Build the virtual line array: scrollback lines followed by grid lines.
+    /// Returns a slice of rows covering the current view window of height `h`.
+    /// Row 0 of the returned vec is the topmost visible line.
+    pub fn visible_rows(&self, h: usize) -> Vec<&Vec<Cell>> {
+        let total_scrollback = self.scrollback.len();
+        let total_virtual = total_scrollback + self.grid.len();
+
+        // The live edge is at the bottom of grid, i.e. virtual row total_virtual-1.
+        // view_offset=0: last h rows of the virtual array.
+        // view_offset=N: rows ending N lines above the live edge.
+        let end = total_virtual.saturating_sub(self.view_offset);
+        let start = end.saturating_sub(h);
+
+        (start..end)
+            .map(|vr| {
+                if vr < total_scrollback {
+                    self.scrollback.get(vr).unwrap()
+                } else {
+                    &self.grid[vr - total_scrollback]
+                }
+            })
+            .collect()
+    }
+
+    /// Run a substring search over scrollback + grid.
+    /// Stores results in `search_matches`, resets `current_match` to 0.
+    pub fn run_search(&mut self, query: &str) {
+        self.search_matches.clear();
+        self.current_match = 0;
+        if query.is_empty() {
+            return;
+        }
+        let total_scrollback = self.scrollback.len();
+        let total_rows = total_scrollback + self.grid.len();
+        let qlen = query.len();
+
+        for vr in 0..total_rows {
+            let row: &Vec<Cell> = if vr < total_scrollback {
+                self.scrollback.get(vr).unwrap()
+            } else {
+                &self.grid[vr - total_scrollback]
+            };
+            // Collect the row into a string for substring matching.
+            let row_str: String = row.iter().map(|c| c.ch).collect();
+            let mut search_start = 0;
+            while let Some(pos) = row_str[search_start..].find(query) {
+                let abs_col = search_start + pos;
+                self.search_matches.push((vr, abs_col));
+                search_start = abs_col + qlen.max(1);
+            }
+        }
+    }
+
+    /// Advance to the next search match.
+    pub fn search_next(&mut self) {
+        if !self.search_matches.is_empty() {
+            self.current_match = (self.current_match + 1) % self.search_matches.len();
+        }
+    }
+
+    /// Go back to the previous search match.
+    pub fn search_prev(&mut self) {
+        if !self.search_matches.is_empty() {
+            self.current_match = if self.current_match == 0 {
+                self.search_matches.len() - 1
+            } else {
+                self.current_match - 1
+            };
+        }
+    }
+
+    /// Total virtual lines (scrollback + grid).
+    pub fn total_lines(&self) -> usize {
+        self.scrollback.len() + self.grid.len()
+    }
+
+    /// Total number of virtual rows (scrollback + visible grid).
+    pub fn virtual_row_count(&self) -> usize {
+        self.scrollback.len() + self.grid.len()
+    }
+
+    /// Fetch a virtual row by index (0 = oldest scrollback).
+    fn virtual_row(&self, vrow: usize) -> Option<&Vec<Cell>> {
+        let sb_len = self.scrollback.len();
+        if vrow < sb_len {
+            self.scrollback.get(vrow)
+        } else {
+            self.grid.get(vrow - sb_len)
+        }
+    }
+
+    /// Set anchor and cursor to the same position to start a new selection.
+    pub fn start_selection(&mut self, row: usize, col: usize) {
+        self.select_anchor = Some((row, col));
+        self.select_cursor = Some((row, col));
+    }
+
+    /// Move only the selection cursor (anchor stays fixed).
+    pub fn move_selection_cursor(&mut self, row: usize, col: usize) {
+        self.select_cursor = Some((row, col));
+    }
+
+    /// Clear the selection entirely.
+    pub fn clear_selection(&mut self) {
+        self.select_anchor = None;
+        self.select_cursor = None;
+    }
+
+    /// Return `(start, end)` in sorted order, or `None` if selection not active.
+    pub fn selection_range(&self) -> Option<((usize, usize), (usize, usize))> {
+        let anchor = self.select_anchor?;
+        let cursor = self.select_cursor?;
+        if anchor <= cursor {
+            Some((anchor, cursor))
+        } else {
+            Some((cursor, anchor))
+        }
+    }
+
+    /// Extract the selected text as a String.  Each row is trimmed of trailing
+    /// spaces and rows are joined with `\n`.  Returns an empty string if no
+    /// selection is active.
+    pub fn extract_selected_text(&self) -> String {
+        let Some(((sr, sc), (er, ec))) = self.selection_range() else {
+            return String::new();
+        };
+        let cols = self.cols as usize;
+        let mut lines: Vec<String> = Vec::new();
+
+        for vrow in sr..=er {
+            let row_data = self.virtual_row(vrow);
+            let col_start = if vrow == sr { sc } else { 0 };
+            let col_end = if vrow == er { ec.min(cols.saturating_sub(1)) } else { cols.saturating_sub(1) };
+
+            let text: String = if let Some(row) = row_data {
+                row.iter()
+                    .skip(col_start)
+                    .take(col_end.saturating_sub(col_start) + 1)
+                    .map(|c| c.ch)
+                    .collect()
+            } else {
+                String::new()
+            };
+            // Trim trailing spaces per row.
+            lines.push(text.trim_end_matches(' ').to_string());
+        }
+        lines.join("\n")
+    }
+
+    /// Return true if the given virtual row / col falls inside the current selection.
+    pub fn selection_contains(&self, virtual_row: usize, col: usize) -> bool {
+        let Some(((sr, sc), (er, ec))) = self.selection_range() else {
+            return false;
+        };
+        if virtual_row < sr || virtual_row > er {
+            return false;
+        }
+        if virtual_row == sr && virtual_row == er {
+            return col >= sc && col <= ec;
+        }
+        if virtual_row == sr {
+            return col >= sc;
+        }
+        if virtual_row == er {
+            return col <= ec;
+        }
+        true
+    }
+}
+
 // SGR parsing
+#[allow(dead_code)]
 impl TerminalBuffer {
     pub fn apply_sgr(&mut self, params: &[u16]) {
         let mut i = 0;
@@ -253,6 +474,7 @@ impl TerminalBuffer {
 }
 
 // Erase operations
+#[allow(dead_code)]
 impl TerminalBuffer {
     pub fn erase_in_display(&mut self, mode: u16) {
         match mode {
@@ -711,6 +933,7 @@ impl vte::Perform for Performer<'_> {
 
 impl TerminalBuffer {
     pub fn process_bytes(&mut self, data: &[u8]) {
+        let before = self.scrollback.len();
         for &byte in data {
             let mut performer = Performer {
                 cols: &mut self.cols,
@@ -726,6 +949,11 @@ impl TerminalBuffer {
                 current_attr: &mut self.current_attr,
             };
             self.parser.advance(&mut performer, byte);
+        }
+        // Adjust view_offset so the viewport stays pinned when new scrollback lines arrive.
+        let after = self.scrollback.len();
+        if after > before {
+            self.on_new_scrollback_lines(after - before);
         }
     }
 }

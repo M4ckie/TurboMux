@@ -42,6 +42,7 @@ pub fn read_dir_sorted(path: &Path, depth: usize) -> Vec<FileEntry> {
 }
 
 pub struct FileExplorer {
+    #[allow(dead_code)]
     pub root: PathBuf,
     pub entries: Vec<FileEntry>,
     pub selected: usize,
@@ -115,6 +116,16 @@ impl FileExplorer {
         }
         if self.selected >= self.scroll_offset + visible_height {
             self.scroll_offset = self.selected - visible_height + 1;
+        }
+    }
+
+    pub fn scroll_up(&mut self) {
+        self.scroll_offset = self.scroll_offset.saturating_sub(1);
+    }
+
+    pub fn scroll_down(&mut self) {
+        if self.scroll_offset < self.entries.len().saturating_sub(1) {
+            self.scroll_offset += 1;
         }
     }
 }
@@ -399,6 +410,64 @@ mod tests {
         fe.selected = 0;
         fe.ensure_visible(0);
         assert_eq!(fe.scroll_offset, 2);
+        cleanup(&root);
+    }
+
+    // -------------------------------------------------------------------------
+    // scroll_up / scroll_down (viewport scroll, not selection)
+    // -------------------------------------------------------------------------
+
+    #[test]
+    fn scroll_up_decrements_offset() {
+        let root = make_temp_root("scroll_up_dec");
+        let mut fe = FileExplorer::new(root.clone());
+        fe.scroll_offset = 2;
+        fe.scroll_up();
+        assert_eq!(fe.scroll_offset, 1);
+        cleanup(&root);
+    }
+
+    #[test]
+    fn scroll_up_at_zero_stays_zero() {
+        let root = make_temp_root("scroll_up_zero");
+        let mut fe = FileExplorer::new(root.clone());
+        fe.scroll_offset = 0;
+        fe.scroll_up();
+        assert_eq!(fe.scroll_offset, 0);
+        cleanup(&root);
+    }
+
+    #[test]
+    fn scroll_down_increments_offset() {
+        let root = make_temp_root("scroll_down_inc");
+        let mut fe = FileExplorer::new(root.clone());
+        // entries has 5 items (2 dirs + 3 files); set offset to 0
+        fe.scroll_offset = 0;
+        fe.scroll_down();
+        assert_eq!(fe.scroll_offset, 1);
+        cleanup(&root);
+    }
+
+    #[test]
+    fn scroll_down_at_max_stays_clamped() {
+        let root = make_temp_root("scroll_down_max");
+        let mut fe = FileExplorer::new(root.clone());
+        let max = fe.entries.len().saturating_sub(1);
+        fe.scroll_offset = max;
+        fe.scroll_down();
+        assert_eq!(fe.scroll_offset, max);
+        cleanup(&root);
+    }
+
+    #[test]
+    fn scroll_down_empty_entries_does_not_panic() {
+        // An explorer with no entries must not panic on scroll_down.
+        let root = make_temp_root("scroll_down_empty");
+        let mut fe = FileExplorer::new(root.clone());
+        fe.entries.clear();
+        fe.scroll_offset = 0;
+        fe.scroll_down(); // must not panic
+        assert_eq!(fe.scroll_offset, 0);
         cleanup(&root);
     }
 }
