@@ -20,6 +20,7 @@ pub struct TurbomuxConfig {
     /// Whether the terminal panel is visible on start.
     pub terminal_panel_visible: Option<bool>,
     /// Glob patterns to ignore in the file finder (reserved for future use).
+    #[allow(dead_code)]
     pub file_finder_ignore: Option<Vec<String>>,
 }
 

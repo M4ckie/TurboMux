@@ -8,6 +8,7 @@ pub struct EditorConfig {
 }
 
 impl EditorConfig {
+    #[allow(dead_code)]
     pub fn detect() -> Self {
         Self::detect_with_override(None)
     }

@@ -70,6 +70,7 @@ impl Clipboard {
     }
 
     /// Return the internally-stored clipboard text (always updated by copy()).
+    #[allow(dead_code)]
     pub fn paste(&self) -> &str {
         &self.internal
     }

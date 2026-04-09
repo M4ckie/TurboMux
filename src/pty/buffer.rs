@@ -172,31 +172,25 @@ impl TerminalBuffer {
     }
 
     pub fn scroll_up(&mut self, n: u16) {
-        for _ in 0..n {
-            let top = self.scroll_top as usize;
-            let bottom = self.scroll_bottom as usize;
-            if top <= bottom && bottom < self.grid.len() {
-                let removed = self.grid.remove(top);
-                if self.scroll_top == 0 {
-                    self.scrollback.push_back(removed);
-                    if self.scrollback.len() > self.scrollback_limit {
-                        self.scrollback.pop_front();
-                    }
-                }
-                self.grid.insert(bottom, vec![Cell::default(); self.cols as usize]);
-            }
-        }
+        scroll_region_up(
+            &mut self.grid,
+            &mut self.scrollback,
+            self.scrollback_limit,
+            self.scroll_top,
+            self.scroll_bottom,
+            self.cols,
+            n,
+        );
     }
 
     pub fn scroll_down(&mut self, n: u16) {
-        for _ in 0..n {
-            let top = self.scroll_top as usize;
-            let bottom = self.scroll_bottom as usize;
-            if top <= bottom && bottom < self.grid.len() {
-                self.grid.remove(bottom);
-                self.grid.insert(top, vec![Cell::default(); self.cols as usize]);
-            }
-        }
+        scroll_region_down(
+            &mut self.grid,
+            self.scroll_top,
+            self.scroll_bottom,
+            self.cols,
+            n,
+        );
     }
 }
 
@@ -301,11 +295,6 @@ impl TerminalBuffer {
         }
     }
 
-    /// Total virtual lines (scrollback + grid).
-    pub fn total_lines(&self) -> usize {
-        self.scrollback.len() + self.grid.len()
-    }
-
     /// Total number of virtual rows (scrollback + visible grid).
     pub fn virtual_row_count(&self) -> usize {
         self.scrollback.len() + self.grid.len()
@@ -319,6 +308,15 @@ impl TerminalBuffer {
         } else {
             self.grid.get(vrow - sb_len)
         }
+    }
+
+    /// Return the character at virtual row `vrow`, column `col`.
+    /// Returns `' '` if the position is out of bounds.
+    pub fn char_at(&self, vrow: usize, col: usize) -> char {
+        self.virtual_row(vrow)
+            .and_then(|r| r.get(col))
+            .map(|c| c.ch)
+            .unwrap_or(' ')
     }
 
     /// Set anchor and cursor to the same position to start a new selection.
@@ -400,76 +398,207 @@ impl TerminalBuffer {
     }
 }
 
+// Scroll region helpers
+
+fn scroll_region_up(
+    grid: &mut Vec<Vec<Cell>>,
+    scrollback: &mut VecDeque<Vec<Cell>>,
+    scrollback_limit: usize,
+    scroll_top: u16,
+    scroll_bottom: u16,
+    cols: u16,
+    n: u16,
+) {
+    for _ in 0..n {
+        let top = scroll_top as usize;
+        let bottom = scroll_bottom as usize;
+        if top <= bottom && bottom < grid.len() {
+            let removed = grid.remove(top);
+            if scroll_top == 0 {
+                scrollback.push_back(removed);
+                if scrollback.len() > scrollback_limit {
+                    scrollback.pop_front();
+                }
+            }
+            grid.insert(bottom, vec![Cell::default(); cols as usize]);
+        }
+    }
+}
+
+fn scroll_region_down(
+    grid: &mut Vec<Vec<Cell>>,
+    scroll_top: u16,
+    scroll_bottom: u16,
+    cols: u16,
+    n: u16,
+) {
+    for _ in 0..n {
+        let top = scroll_top as usize;
+        let bottom = scroll_bottom as usize;
+        if top <= bottom && bottom < grid.len() {
+            grid.remove(bottom);
+            grid.insert(top, vec![Cell::default(); cols as usize]);
+        }
+    }
+}
+
+// Erase free functions
+
+fn erase_in_display_impl(
+    grid: &mut Vec<Vec<Cell>>,
+    scrollback: &mut VecDeque<Vec<Cell>>,
+    cursor_row: u16,
+    cursor_col: u16,
+    rows: u16,
+    cols: u16,
+    mode: u16,
+) {
+    match mode {
+        0 => {
+            // Clear from cursor to end of screen
+            for col in cursor_col..cols {
+                grid[cursor_row as usize][col as usize] = Cell::default();
+            }
+            for row in (cursor_row + 1)..rows {
+                for col in 0..cols {
+                    grid[row as usize][col as usize] = Cell::default();
+                }
+            }
+        }
+        1 => {
+            // Clear from start to cursor
+            for row in 0..cursor_row {
+                for col in 0..cols {
+                    grid[row as usize][col as usize] = Cell::default();
+                }
+            }
+            for col in 0..=cursor_col.min(cols - 1) {
+                grid[cursor_row as usize][col as usize] = Cell::default();
+            }
+        }
+        2 => {
+            // Clear entire screen
+            for row in grid.iter_mut() {
+                for cell in row.iter_mut() {
+                    *cell = Cell::default();
+                }
+            }
+        }
+        3 => {
+            // Clear screen + scrollback
+            for row in grid.iter_mut() {
+                for cell in row.iter_mut() {
+                    *cell = Cell::default();
+                }
+            }
+            scrollback.clear();
+        }
+        _ => {}
+    }
+}
+
+fn erase_in_line_impl(
+    grid: &mut Vec<Vec<Cell>>,
+    cursor_row: u16,
+    cursor_col: u16,
+    cols: u16,
+    mode: u16,
+) {
+    let row = cursor_row as usize;
+    match mode {
+        0 => {
+            for col in cursor_col..cols {
+                grid[row][col as usize] = Cell::default();
+            }
+        }
+        1 => {
+            for col in 0..=cursor_col.min(cols - 1) {
+                grid[row][col as usize] = Cell::default();
+            }
+        }
+        2 => {
+            for col in 0..cols {
+                grid[row][col as usize] = Cell::default();
+            }
+        }
+        _ => {}
+    }
+}
+
 // SGR parsing
+fn apply_sgr_params(attr: &mut Cell, params: &[u16]) {
+    let mut i = 0;
+    while i < params.len() {
+        match params[i] {
+            0 => *attr = Cell::default(),
+            1 => attr.bold = true,
+            3 => attr.italic = true,
+            4 => attr.underline = true,
+            7 => attr.reverse = true,
+            22 => attr.bold = false,
+            23 => attr.italic = false,
+            24 => attr.underline = false,
+            27 => attr.reverse = false,
+            // Standard foreground
+            30..=37 => attr.fg = Color::Indexed((params[i] - 30) as u8),
+            // Standard background
+            40..=47 => attr.bg = Color::Indexed((params[i] - 40) as u8),
+            // Bright foreground
+            90..=97 => attr.fg = Color::Indexed((params[i] - 90 + 8) as u8),
+            // Bright background
+            100..=107 => attr.bg = Color::Indexed((params[i] - 100 + 8) as u8),
+            // 256-color / truecolor foreground
+            38 => {
+                if i + 1 < params.len() {
+                    match params[i + 1] {
+                        5 if i + 2 < params.len() => {
+                            attr.fg = Color::Indexed(params[i + 2] as u8);
+                            i += 2;
+                        }
+                        2 if i + 4 < params.len() => {
+                            attr.fg = Color::Rgb(
+                                params[i + 2] as u8,
+                                params[i + 3] as u8,
+                                params[i + 4] as u8,
+                            );
+                            i += 4;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            // 256-color / truecolor background
+            48 => {
+                if i + 1 < params.len() {
+                    match params[i + 1] {
+                        5 if i + 2 < params.len() => {
+                            attr.bg = Color::Indexed(params[i + 2] as u8);
+                            i += 2;
+                        }
+                        2 if i + 4 < params.len() => {
+                            attr.bg = Color::Rgb(
+                                params[i + 2] as u8,
+                                params[i + 3] as u8,
+                                params[i + 4] as u8,
+                            );
+                            i += 4;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            39 => attr.fg = Color::Default,
+            49 => attr.bg = Color::Default,
+            _ => {} // Unknown, ignore
+        }
+        i += 1;
+    }
+}
+
 #[allow(dead_code)]
 impl TerminalBuffer {
     pub fn apply_sgr(&mut self, params: &[u16]) {
-        let mut i = 0;
-        while i < params.len() {
-            match params[i] {
-                0 => self.current_attr = Cell::default(),
-                1 => self.current_attr.bold = true,
-                3 => self.current_attr.italic = true,
-                4 => self.current_attr.underline = true,
-                7 => self.current_attr.reverse = true,
-                22 => self.current_attr.bold = false,
-                23 => self.current_attr.italic = false,
-                24 => self.current_attr.underline = false,
-                27 => self.current_attr.reverse = false,
-                // Standard foreground
-                30..=37 => self.current_attr.fg = Color::Indexed((params[i] - 30) as u8),
-                // Standard background
-                40..=47 => self.current_attr.bg = Color::Indexed((params[i] - 40) as u8),
-                // Bright foreground
-                90..=97 => self.current_attr.fg = Color::Indexed((params[i] - 90 + 8) as u8),
-                // Bright background
-                100..=107 => self.current_attr.bg = Color::Indexed((params[i] - 100 + 8) as u8),
-                // 256-color / truecolor foreground
-                38 => {
-                    if i + 1 < params.len() {
-                        match params[i + 1] {
-                            5 if i + 2 < params.len() => {
-                                self.current_attr.fg = Color::Indexed(params[i + 2] as u8);
-                                i += 2;
-                            }
-                            2 if i + 4 < params.len() => {
-                                self.current_attr.fg = Color::Rgb(
-                                    params[i + 2] as u8,
-                                    params[i + 3] as u8,
-                                    params[i + 4] as u8,
-                                );
-                                i += 4;
-                            }
-                            _ => {}
-                        }
-                    }
-                }
-                // 256-color / truecolor background
-                48 => {
-                    if i + 1 < params.len() {
-                        match params[i + 1] {
-                            5 if i + 2 < params.len() => {
-                                self.current_attr.bg = Color::Indexed(params[i + 2] as u8);
-                                i += 2;
-                            }
-                            2 if i + 4 < params.len() => {
-                                self.current_attr.bg = Color::Rgb(
-                                    params[i + 2] as u8,
-                                    params[i + 3] as u8,
-                                    params[i + 4] as u8,
-                                );
-                                i += 4;
-                            }
-                            _ => {}
-                        }
-                    }
-                }
-                39 => self.current_attr.fg = Color::Default,
-                49 => self.current_attr.bg = Color::Default,
-                _ => {} // Unknown, ignore
-            }
-            i += 1;
-        }
+        apply_sgr_params(&mut self.current_attr, params);
     }
 }
 
@@ -477,70 +606,25 @@ impl TerminalBuffer {
 #[allow(dead_code)]
 impl TerminalBuffer {
     pub fn erase_in_display(&mut self, mode: u16) {
-        match mode {
-            0 => {
-                // Clear from cursor to end of screen
-                for col in self.cursor_col..self.cols {
-                    self.grid[self.cursor_row as usize][col as usize] = Cell::default();
-                }
-                for row in (self.cursor_row + 1)..self.rows {
-                    for col in 0..self.cols {
-                        self.grid[row as usize][col as usize] = Cell::default();
-                    }
-                }
-            }
-            1 => {
-                // Clear from start to cursor
-                for row in 0..self.cursor_row {
-                    for col in 0..self.cols {
-                        self.grid[row as usize][col as usize] = Cell::default();
-                    }
-                }
-                for col in 0..=self.cursor_col.min(self.cols - 1) {
-                    self.grid[self.cursor_row as usize][col as usize] = Cell::default();
-                }
-            }
-            2 => {
-                // Clear entire screen
-                for row in &mut self.grid {
-                    for cell in row.iter_mut() {
-                        *cell = Cell::default();
-                    }
-                }
-            }
-            3 => {
-                // Clear screen + scrollback
-                for row in &mut self.grid {
-                    for cell in row.iter_mut() {
-                        *cell = Cell::default();
-                    }
-                }
-                self.scrollback.clear();
-            }
-            _ => {}
-        }
+        erase_in_display_impl(
+            &mut self.grid,
+            &mut self.scrollback,
+            self.cursor_row,
+            self.cursor_col,
+            self.rows,
+            self.cols,
+            mode,
+        );
     }
 
     pub fn erase_in_line(&mut self, mode: u16) {
-        let row = self.cursor_row as usize;
-        match mode {
-            0 => {
-                for col in self.cursor_col..self.cols {
-                    self.grid[row][col as usize] = Cell::default();
-                }
-            }
-            1 => {
-                for col in 0..=self.cursor_col.min(self.cols - 1) {
-                    self.grid[row][col as usize] = Cell::default();
-                }
-            }
-            2 => {
-                for col in 0..self.cols {
-                    self.grid[row][col as usize] = Cell::default();
-                }
-            }
-            _ => {}
-        }
+        erase_in_line_impl(
+            &mut self.grid,
+            self.cursor_row,
+            self.cursor_col,
+            self.cols,
+            mode,
+        );
     }
 
     pub fn set_scroll_region(&mut self, top: u16, bottom: u16) {
@@ -619,86 +703,29 @@ impl Performer<'_> {
     }
 
     fn do_scroll_up(&mut self, n: u16) {
-        for _ in 0..n {
-            let top = *self.scroll_top as usize;
-            let bottom = *self.scroll_bottom as usize;
-            if top <= bottom && bottom < self.grid.len() {
-                let removed = self.grid.remove(top);
-                if *self.scroll_top == 0 {
-                    self.scrollback.push_back(removed);
-                    if self.scrollback.len() > *self.scrollback_limit {
-                        self.scrollback.pop_front();
-                    }
-                }
-                self.grid.insert(bottom, vec![Cell::default(); self.cols() as usize]);
-            }
-        }
+        scroll_region_up(
+            self.grid,
+            self.scrollback,
+            *self.scrollback_limit,
+            *self.scroll_top,
+            *self.scroll_bottom,
+            self.cols(),
+            n,
+        );
     }
 
     fn do_scroll_down(&mut self, n: u16) {
-        for _ in 0..n {
-            let top = *self.scroll_top as usize;
-            let bottom = *self.scroll_bottom as usize;
-            if top <= bottom && bottom < self.grid.len() {
-                self.grid.remove(bottom);
-                self.grid.insert(top, vec![Cell::default(); self.cols() as usize]);
-            }
-        }
+        scroll_region_down(
+            self.grid,
+            *self.scroll_top,
+            *self.scroll_bottom,
+            self.cols(),
+            n,
+        );
     }
 
     fn apply_sgr(&mut self, params: &[u16]) {
-        let mut i = 0;
-        while i < params.len() {
-            match params[i] {
-                0 => *self.current_attr = Cell::default(),
-                1 => self.current_attr.bold = true,
-                3 => self.current_attr.italic = true,
-                4 => self.current_attr.underline = true,
-                7 => self.current_attr.reverse = true,
-                22 => self.current_attr.bold = false,
-                23 => self.current_attr.italic = false,
-                24 => self.current_attr.underline = false,
-                27 => self.current_attr.reverse = false,
-                30..=37 => self.current_attr.fg = Color::Indexed((params[i] - 30) as u8),
-                40..=47 => self.current_attr.bg = Color::Indexed((params[i] - 40) as u8),
-                90..=97 => self.current_attr.fg = Color::Indexed((params[i] - 90 + 8) as u8),
-                100..=107 => self.current_attr.bg = Color::Indexed((params[i] - 100 + 8) as u8),
-                38 => {
-                    if i + 1 < params.len() {
-                        match params[i + 1] {
-                            5 if i + 2 < params.len() => {
-                                self.current_attr.fg = Color::Indexed(params[i + 2] as u8);
-                                i += 2;
-                            }
-                            2 if i + 4 < params.len() => {
-                                self.current_attr.fg = Color::Rgb(params[i+2] as u8, params[i+3] as u8, params[i+4] as u8);
-                                i += 4;
-                            }
-                            _ => {}
-                        }
-                    }
-                }
-                48 => {
-                    if i + 1 < params.len() {
-                        match params[i + 1] {
-                            5 if i + 2 < params.len() => {
-                                self.current_attr.bg = Color::Indexed(params[i + 2] as u8);
-                                i += 2;
-                            }
-                            2 if i + 4 < params.len() => {
-                                self.current_attr.bg = Color::Rgb(params[i+2] as u8, params[i+3] as u8, params[i+4] as u8);
-                                i += 4;
-                            }
-                            _ => {}
-                        }
-                    }
-                }
-                39 => self.current_attr.fg = Color::Default,
-                49 => self.current_attr.bg = Color::Default,
-                _ => {}
-            }
-            i += 1;
-        }
+        apply_sgr_params(self.current_attr, params);
     }
 }
 
@@ -743,67 +770,25 @@ impl vte::Perform for Performer<'_> {
             }
             'J' => {
                 let mode = flat.first().copied().unwrap_or(0);
-                // Inline erase_in_display
-                match mode {
-                    0 => {
-                        for col in *self.cursor_col..self.cols() {
-                            self.grid[*self.cursor_row as usize][col as usize] = Cell::default();
-                        }
-                        for row in (*self.cursor_row + 1)..self.rows() {
-                            for col in 0..self.cols() {
-                                self.grid[row as usize][col as usize] = Cell::default();
-                            }
-                        }
-                    }
-                    1 => {
-                        for row in 0..*self.cursor_row {
-                            for col in 0..self.cols() {
-                                self.grid[row as usize][col as usize] = Cell::default();
-                            }
-                        }
-                        for col in 0..=(*self.cursor_col).min(self.cols() - 1) {
-                            self.grid[*self.cursor_row as usize][col as usize] = Cell::default();
-                        }
-                    }
-                    2 => {
-                        for row in self.grid.iter_mut() {
-                            for cell in row.iter_mut() {
-                                *cell = Cell::default();
-                            }
-                        }
-                    }
-                    3 => {
-                        for row in self.grid.iter_mut() {
-                            for cell in row.iter_mut() {
-                                *cell = Cell::default();
-                            }
-                        }
-                        self.scrollback.clear();
-                    }
-                    _ => {}
-                }
+                erase_in_display_impl(
+                    self.grid,
+                    self.scrollback,
+                    *self.cursor_row,
+                    *self.cursor_col,
+                    self.rows(),
+                    self.cols(),
+                    mode,
+                );
             }
             'K' => {
                 let mode = flat.first().copied().unwrap_or(0);
-                let row = *self.cursor_row as usize;
-                match mode {
-                    0 => {
-                        for col in *self.cursor_col..self.cols() {
-                            self.grid[row][col as usize] = Cell::default();
-                        }
-                    }
-                    1 => {
-                        for col in 0..=(*self.cursor_col).min(self.cols() - 1) {
-                            self.grid[row][col as usize] = Cell::default();
-                        }
-                    }
-                    2 => {
-                        for col in 0..self.cols() {
-                            self.grid[row][col as usize] = Cell::default();
-                        }
-                    }
-                    _ => {}
-                }
+                erase_in_line_impl(
+                    self.grid,
+                    *self.cursor_row,
+                    *self.cursor_col,
+                    self.cols(),
+                    mode,
+                );
             }
             'm' => {
                 // SGR -- flatten params including sub-params for 256/truecolor
@@ -1321,5 +1306,43 @@ mod tests {
         assert_eq!(buf.grid[0][0].ch, 'R');
         // After reset, current_attr fg is back to Default.
         assert_eq!(buf.current_attr.fg, Color::Default);
+    }
+
+    // --- char_at ---
+
+    #[test]
+    fn char_at_returns_char_in_grid() {
+        // A character written to the grid is retrievable via char_at at the correct virtual row.
+        let mut buf = make_buf(80, 24);
+        buf.grid[0][5].ch = 'G';
+        // With no scrollback, vrow 0 maps to grid row 0.
+        assert_eq!(buf.char_at(0, 5), 'G');
+    }
+
+    #[test]
+    fn char_at_returns_char_in_scrollback() {
+        // A row pushed into scrollback is accessible as vrow 0 (the oldest entry).
+        let mut buf = make_buf(4, 3);
+        // Scroll so the first grid row lands in scrollback.
+        buf.grid[0][0].ch = 'S';
+        buf.scroll_up(1);
+        // scrollback[0] is the old grid row 0.
+        assert_eq!(buf.char_at(0, 0), 'S');
+    }
+
+    #[test]
+    fn char_at_out_of_bounds_row_returns_space() {
+        // A virtual row index beyond the total virtual row count yields a space.
+        let buf = make_buf(4, 3);
+        let beyond = buf.virtual_row_count() + 100;
+        assert_eq!(buf.char_at(beyond, 0), ' ');
+    }
+
+    #[test]
+    fn char_at_out_of_bounds_col_returns_space() {
+        // A column index past the grid width yields a space.
+        let buf = make_buf(4, 3);
+        // vrow 0 is grid row 0, which only has cols 0-3.
+        assert_eq!(buf.char_at(0, 999), ' ');
     }
 }

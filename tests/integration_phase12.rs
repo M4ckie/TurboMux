@@ -394,5 +394,5 @@ fn visible_rows_scrolled_up_returns_scrollback_rows() {
 #[test]
 fn total_lines_equals_scrollback_plus_grid() {
     let mut buf = buf_with_scrollback(80, 5, 10);
-    assert_eq!(buf.total_lines(), buf.scrollback.len() + buf.grid.len());
+    assert_eq!(buf.virtual_row_count(), buf.scrollback.len() + buf.grid.len());
 }

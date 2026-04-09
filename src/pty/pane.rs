@@ -152,7 +152,7 @@ impl PtyPane {
         if offset == 0 {
             return None;
         }
-        let total = self.buffer.total_lines();
+        let total = self.buffer.virtual_row_count();
         Some(format!("[SCROLL {}/{}]", offset, total))
     }
 }

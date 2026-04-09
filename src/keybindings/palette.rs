@@ -6,6 +6,18 @@ use ratatui::widgets::{Block, Borders, Clear, Widget};
 
 use super::command::Command;
 
+/// Returns `true` for commands that belong in the palette.
+/// Excluded: SplitHorizontal, SplitVertical, ZoomPane, ClosePaneFocused.
+fn is_palette_command(cmd: &Command) -> bool {
+    !matches!(
+        cmd,
+        Command::SplitHorizontal
+            | Command::SplitVertical
+            | Command::ZoomPane
+            | Command::ClosePaneFocused
+    )
+}
+
 pub struct CommandPalette {
     pub input: String,
     pub filtered_commands: Vec<Command>,
@@ -28,9 +40,7 @@ impl CommandPalette {
         self.input.clear();
         self.filtered_commands = Command::all()
             .into_iter()
-            .filter(|cmd| !matches!(cmd,
-                Command::SplitHorizontal | Command::SplitVertical |
-                Command::ZoomPane | Command::ClosePaneFocused))
+            .filter(is_palette_command)
             .collect();
         self.selected_index = 0;
     }
@@ -68,9 +78,7 @@ impl CommandPalette {
         let query = self.input.to_lowercase();
         self.filtered_commands = Command::all()
             .into_iter()
-            .filter(|cmd| !matches!(cmd,
-                Command::SplitHorizontal | Command::SplitVertical |
-                Command::ZoomPane | Command::ClosePaneFocused))
+            .filter(is_palette_command)
             .filter(|cmd| {
                 cmd.name().to_lowercase().contains(&query)
                     || cmd.description().to_lowercase().contains(&query)
@@ -171,6 +179,38 @@ mod tests {
         let mut p = CommandPalette::new();
         p.open();
         p
+    }
+
+    // ── is_palette_command ────────────────────────────────────────────────────
+
+    #[test]
+    fn is_palette_command_returns_true_for_normal_command() {
+        // A regular command (Quit) should pass the filter.
+        assert!(is_palette_command(&Command::Quit));
+    }
+
+    #[test]
+    fn is_palette_command_returns_false_for_split_horizontal() {
+        // SplitHorizontal is excluded from the palette.
+        assert!(!is_palette_command(&Command::SplitHorizontal));
+    }
+
+    #[test]
+    fn is_palette_command_returns_false_for_split_vertical() {
+        // SplitVertical is excluded from the palette.
+        assert!(!is_palette_command(&Command::SplitVertical));
+    }
+
+    #[test]
+    fn is_palette_command_returns_false_for_zoom_pane() {
+        // ZoomPane is excluded from the palette.
+        assert!(!is_palette_command(&Command::ZoomPane));
+    }
+
+    #[test]
+    fn is_palette_command_returns_false_for_close_pane_focused() {
+        // ClosePaneFocused is excluded from the palette.
+        assert!(!is_palette_command(&Command::ClosePaneFocused));
     }
 
     // ── construction ─────────────────────────────────────────────────────────
